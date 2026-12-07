@@ -685,7 +685,7 @@ class 缠论配置:
         笔内原始K线包含整笔: bool = False,  # 在非 [笔内起始分型包含整笔] 时判断原始K线包含整笔的情况
         笔次级成笔: bool = False,
         笔弱化: bool = False,
-        笔弱化_原始数量: int = 4,
+        笔弱化_原始数量: int = 5,
         # 笔_必须对齐:bool = False # 强迫症设为True, 将获得无与伦比满足。。。
         线段_非缺口下穿刺: bool = False,  # True: 非缺口状态下[小阳, 少阴]时，存在贯穿伤与之后紧邻的三个元素有方向相同的线段时回退， 此举在当下是否有任何意义呢？
         线段_特征序列忽视老阴老阳: bool = False,  # True 不用严格的特征序列包含，也就是忽视缺口全以无缺口对待
@@ -751,7 +751,7 @@ class 缠论配置:
         self.计算指标 = 计算指标
         self.指标计算方式 = 指标计算方式
         self.均线参数列表 = 均线参数列表 if 均线参数列表 is not None else []
-        self.MACD_参数列表 = MACD_参数列表 if MACD_参数列表 is not None else [("macd", "收", 13, 31, 11), ("macd5", "收", 65, 155, 55), ("macd20", "收", 260, 620, 220), ("macd25", "收", 325, 775, 275)]
+        self.MACD_参数列表 = MACD_参数列表 if MACD_参数列表 is not None else [("macd", "收", 13, 31, 11), ("macd5", "收", 34, 89, 21), ("macd20", "收", 89, 233, 55), ("macd25", "收", 377, 987, 233)]
         self.RSI_周期列表 = RSI_周期列表 if RSI_周期列表 is not None else [("rsi", "收", 14, 13, 75.0, 25.0)]
         self.KDJ_参数列表 = KDJ_参数列表 if KDJ_参数列表 is not None else [("kdj", "收", 13, 5, 5, 80.0, 20.0)]
         self.BOLL_参数列表 = BOLL_参数列表 if BOLL_参数列表 is not None else [("boll", "收", 20, 2.0)]
@@ -791,7 +791,7 @@ class 缠论配置:
             "笔内原始K线包含整笔": {"annotation": bool, "default": False},
             "笔次级成笔": {"annotation": bool, "default": False},
             "笔弱化": {"annotation": bool, "default": False},
-            "笔弱化_原始数量": {"annotation": int, "default": 3},
+            "笔弱化_原始数量": {"annotation": int, "default": 5},
             "线段_非缺口下穿刺": {"annotation": bool, "default": False},
             "线段_特征序列忽视老阴老阳": {"annotation": bool, "default": False},
             "线段_缺口后紧急修正": {"annotation": bool, "default": True},
@@ -808,7 +808,7 @@ class 缠论配置:
             "计算指标": {"annotation": bool, "default": True},
             "指标计算方式": {"annotation": str, "default": "收"},
             "均线参数列表": {"annotation": List[tuple], "default": []},
-            "MACD_参数列表": {"annotation": List[tuple], "default": [("macd", "收", 13, 31, 11)]},
+            "MACD_参数列表": {"annotation": List[tuple], "default": [("macd", "收", 13, 31, 11), ("macd5", "收", 34, 89, 21), ("macd20", "收", 89, 233, 55), ("macd25", "收", 377, 987, 233)]},
             "RSI_周期列表": {"annotation": List[tuple], "default": [("rsi", "收", 14, 13, 75.0, 25.0)]},
             "KDJ_参数列表": {"annotation": List[tuple], "default": [("kdj", "收", 13, 5, 5, 80.0, 20.0)]},
             "BOLL_参数列表": {"annotation": List[tuple], "default": [("boll", "收", 20, 2.0)]},
@@ -3509,45 +3509,86 @@ class 缠论K线:
         :return: (操作状态, 新形成的分型或None)
         """
         当前K线.标识 = 配置.标识
+
+        普K状态 = None
         if not 普K序列:
             普K序列.append(当前K线)
+            普K状态 = "首次添加"
         else:
             之前普K = 普K序列[-1]
             if 之前普K.时间戳 == 当前K线.时间戳:
                 当前K线.序号 = 普K序列[-1].序号
                 普K序列[-1] = 当前K线
+                普K状态 = "尾部替换"
             else:
                 if 之前普K.时间戳 > 当前K线.时间戳:
                     raise RuntimeError(f"时序错误, {之前普K.时间戳} > {当前K线.时间戳}")
                 当前K线.序号 = 之前普K.序号 + 1
                 普K序列.append(当前K线)
+                普K状态 = "尾部添加"
 
         if 配置.计算指标:
             指标计算器.计算并挂载(当前K线, 普K序列, 配置)
 
         之前缠K: Optional[缠论K线] = None
         状态, 形态 = None, None
-        if 缠K序列:
-            try:
-                之前缠K = 缠K序列[-2]
-            except IndexError:
-                pass
-            新缠K, 模式 = 缠论K线._兼并(之前缠K, 缠K序列[-1], 当前K线, 配置)
-            if 新缠K is not None:
-                if 模式 == "添加":
+
+        if 普K状态 == "尾部替换":
+            # A1/A16/A17：尾部同时间戳替换必须从被替换缠K的原始起点开始重演，
+            # 不能只对最后一根做一次 _兼并，否则缠K序列会与「重新全量投喂」分叉。
+            末缠K = 缠K序列.pop() if 缠K序列 else None
+            起始 = 末缠K.原始起始序号 if 末缠K is not None else 0
+            起点 = next((i for i, k in enumerate(普K序列) if k.序号 == 起始), 0)
+            for k in 普K序列[起点:]:
+                if not 缠K序列:
+                    新缠K = 缠论K线.创建缠K(
+                        时间戳=k.时间戳,
+                        高=k.高,
+                        低=k.低,
+                        方向=k.方向,
+                        原始序号=k.序号,
+                        之前=None,
+                        普k=k,
+                        结构=None,
+                    )
                     缠K序列.append(新缠K)
-                    状态 = "创建"
-                elif 模式 == "替换":
-                    缠K序列[-1] = 新缠K
-                    状态 = "替换"
+                    状态 = "替换新建"
+                    continue
+                之前缠K = 缠K序列[-2] if len(缠K序列) >= 2 else None
+                新缠K, 模式 = 缠论K线._兼并(之前缠K, 缠K序列[-1], k, 配置)
+                if 新缠K is not None:
+                    if 模式 == "添加":
+                        缠K序列.append(新缠K)
+                        状态 = "替换创建"
+                    elif 模式 == "替换":
+                        缠K序列[-1] = 新缠K
+                        状态 = "替换替换"
+                    else:
+                        raise RuntimeError(模式)
                 else:
-                    raise RuntimeError()
-            else:
-                状态 = "兼并"
+                    状态 = "替换兼并"
         else:
-            新缠K = 缠论K线.创建缠K(时间戳=当前K线.时间戳, 高=当前K线.高, 低=当前K线.低, 方向=当前K线.方向, 原始序号=当前K线.序号, 之前=None, 普k=当前K线, 结构=None)
-            缠K序列.append(新缠K)
-            状态 = "新建"
+            if 缠K序列:
+                try:
+                    之前缠K = 缠K序列[-2]
+                except IndexError:
+                    pass
+                新缠K, 模式 = 缠论K线._兼并(之前缠K, 缠K序列[-1], 当前K线, 配置)
+                if 新缠K is not None:
+                    if 模式 == "添加":
+                        缠K序列.append(新缠K)
+                        状态 = "创建"
+                    elif 模式 == "替换":
+                        缠K序列[-1] = 新缠K
+                        状态 = "替换"
+                    else:
+                        raise RuntimeError()
+                else:
+                    状态 = "兼并"
+            else:
+                新缠K = 缠论K线.创建缠K(时间戳=当前K线.时间戳, 高=当前K线.高, 低=当前K线.低, 方向=当前K线.方向, 原始序号=当前K线.序号, 之前=None, 普k=当前K线, 结构=None)
+                缠K序列.append(新缠K)
+                状态 = "新建"
 
         try:
             左, 中, 右 = 缠K序列[-3:]
@@ -4920,6 +4961,54 @@ class 笔:
                 break
 
     @classmethod
+    def _修复(
+        cls,
+        分型序列: List[分型],
+        笔序列: List[虚线],
+        缠K序列: List[缠论K线],
+        普K序列: List[K线],
+        递归层次: int,
+        配置: 缠论配置,
+    ):
+        """事后修复：从末分型的下一根缠K起重扫，把漏掉的分型喂回 :meth:`分析`。
+
+        用于「末分型的 中/右 已不在缠K序列里」（尾部替换把缠K兼并掉）的场景；按
+        `缠论K线._定位` 找回起点，逐根按下标构造分型，避免 `list.index` + 切片拷贝。
+
+        :param 分型序列: 现有分型序列（原地修改）
+        :param 笔序列: 现有笔序列（原地修改）
+        :param 缠K序列: 缠K序列
+        :param 普K序列: 普K序列
+        :param 递归层次: 当前递归深度
+        :param 配置: 缠论配置
+        :raises ValueError: 末分型的 `中` 已不在缠K序列里
+        :return: 更新后的递归层次
+        """
+        序号 = 0
+        if 分型序列:
+            末索引 = 缠论K线._定位(缠K序列, 分型序列[-1].中)
+            if 末索引 < 0:
+                raise ValueError(f"{分型序列[-1].中!r} 不在列表中")
+            序号 = 末索引 + 1
+
+        长度 = len(缠K序列)
+        for i in range(序号, 长度):
+            ck = 缠K序列[i]
+            if ck.分型 not in (分型结构.底, 分型结构.顶):
+                continue
+            if i == 0:
+                raise RuntimeError("无法获取分型")
+            临时分型 = 分型(左=缠K序列[i - 1], 中=ck, 右=缠K序列[i + 1] if i + 1 < 长度 else None)
+            if not 分型序列:
+                分型序列.append(临时分型)
+                continue
+            if 分型序列[-1].时间戳 < ck.时间戳:
+                递归层次 = 笔.分析(临时分型, 分型序列, 笔序列, 缠K序列, 普K序列, 递归层次 + 1, 配置)
+                if 分型序列 and 分型序列[-1] is 临时分型:
+                    logger.warning(f"笔.分析 事后修复错过的笔:{临时分型}")
+        return 递归层次
+
+    @classmethod
     def _添加新笔(cls, 分型序列: List[分型], 笔序列: List[虚线], 待添加分型: 分型, 待添加新笔: 虚线, 行号):
         """内部方法：添加新分型和新笔
 
@@ -4983,6 +5072,13 @@ class 笔:
         笔递归分析 = 笔.分析
 
         之前分型 = 分型序列[-1]
+        # A17：末分型的 中/右 引用的缠K 已失效（尾部替换重演把它兼并掉）→ 弹笔后重扫修复
+        if 缠论K线._定位(缠K序列, 之前分型.中) < 0 or (
+            之前分型.右 is not None and 缠论K线._定位(缠K序列, 之前分型.右) < 0
+        ):
+            笔._弹出旧笔(分型序列, 笔序列, sys._getframe().f_lineno)
+            return cls._修复(分型序列, 笔序列, 缠K序列, 普K序列, 递归层次 + 1, 配置)
+
         if (之前分型.时间戳 == 当前分型.时间戳) or (之前分型.结构 in (分型结构.上, 分型结构.下)):
             笔._弹出旧笔(分型序列, 笔序列, sys._getframe().f_lineno)
             if not 分型序列:
@@ -7568,6 +7664,10 @@ class 观察者:
     def __处理数据(self, 普K: K线):
         状态, 当前分型 = 缠论K线.分析(普K, self.缠论K线序列, self.普通K线序列, self.配置)
         if 当前分型 is None:
+            # A17：尾部替换重演让末分型失效时，批量重放以对齐「重新全量投喂」的结果
+            if self.分型序列:
+                logger.error("尾部替换重演使尾部分型失效，重放以对齐批量结果")
+                self.静态重新分析()
             return
         if self.__起始时间戳 and int(self.__起始时间戳) > int(self.普通K线序列[-1].时间戳):
             return
