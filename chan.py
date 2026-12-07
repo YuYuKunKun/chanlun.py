@@ -6981,7 +6981,7 @@ class 中枢:
       :meth:`设置第三买卖线` — 设置第三类买卖点关联虚线
     """
 
-    __slots__ = ["序号", "标识", "级别", "基础序列", "第三买卖线", "本级_第三买卖线"]
+    __slots__ = ["序号", "标识", "级别", "基础序列", "第三买卖线", "本级_第三买卖线", "_校验缓存"]
 
     def __init__(self, 序号: int, 标识: str, 级别: int, 基础序列: List[虚线]):
         """
@@ -6996,6 +6996,7 @@ class 中枢:
         self.级别: int = 级别
         self.第三买卖线: Optional[虚线] = None
         self.本级_第三买卖线: Optional[虚线] = None
+        self._校验缓存 = None
 
     def __str__(self):
         return f"{self.标识}({self.高:g}, {self.低:g}, 元素数量: {len(self.基础序列)}, {str(self.基础序列)}, {self.基础序列[0].文} ===>>> {self.基础序列[-1].武})"
@@ -7179,7 +7180,55 @@ class 中枢:
         self.本级_第三买卖线: Optional[虚线] = None
         self.第三买卖线: Optional[虚线] = None
 
+    @staticmethod
+    def _线指纹(线: Optional[虚线]):
+        """用于缓存校验结果的虚线指纹（不读取高低，避免形成中线段空基础序列）。"""
+        if 线 is None:
+            return None
+        基础 = 线.基础序列
+        return (id(线), id(线.文), id(线.武), len(基础), id(基础[-1]) if 基础 else 0)
+
     def _校验合法性(self, 序列: Sequence[虚线]) -> bool:
+        """校验当前中枢在给定序列中是否仍然合法（带输入指纹缓存）。
+
+        无新虚线/基础序列未变时，重复校验是纯重复计算。缓存键用对象身份 + 长度 +
+        末元素/末元素自身基础序列指纹；命中直接返回上次结果。
+        """
+        基础序列 = self.基础序列
+        最后基础 = 基础序列[-1] if 基础序列 else None
+        第三线 = self.第三买卖线
+        if not 分型模式:
+            self._校验缓存 = None
+            return self._校验合法性_原(序列)
+        缓存 = self._校验缓存
+        if 缓存 is not None:
+            (缓存序列, 缓存序列末, 缓存基础, 缓存基础末, 缓存第三线,
+             缓存最后指纹, 缓存第三指纹, 缓存扩展模式, 缓存结果) = 缓存
+            if (
+                缓存序列 is 序列
+                and 缓存序列末 is (序列[-1] if 序列 else None)
+                and len(缓存序列) == len(序列)
+                and 缓存基础 is 基础序列
+                and 缓存基础末 is 最后基础
+                and len(缓存基础) == len(基础序列)
+                and 缓存第三线 is 第三线
+                and 缓存最后指纹 == self._线指纹(最后基础)
+                and 缓存第三指纹 == self._线指纹(第三线)
+                and 缓存扩展模式 == 扩展线段模式
+            ):
+                return 缓存结果
+        结果 = self._校验合法性_原(序列)
+        self._校验缓存 = (
+            序列, 序列[-1] if 序列 else None,
+            基础序列, 基础序列[-1] if 基础序列 else None,
+            self.第三买卖线,
+            self._线指纹(基础序列[-1] if 基础序列 else None),
+            self._线指纹(self.第三买卖线),
+            扩展线段模式, 结果,
+        )
+        return 结果
+
+    def _校验合法性_原(self, 序列: Sequence[虚线]) -> bool:
         """校验当前中枢在给定序列中是否仍然合法
 
         :param 序列: 基础虚线序列
