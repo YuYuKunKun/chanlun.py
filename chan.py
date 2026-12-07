@@ -7697,6 +7697,9 @@ class 观察者:
             self.混合扩展线段序列组.append(list())
             self.混合扩展中枢序列组.append(list())
 
+        # 中枢分析的不动点指纹：所有序列/中枢尾状态未变时，跳过本轮全部 中枢.分析。
+        self.__中枢固定点 = None
+
     @property
     def 观察员(self):
         """观察员（自引用）"""
@@ -7800,29 +7803,72 @@ class 观察者:
         if not self.分型序列:
             return
 
-        self.配置.分析笔中枢 and 中枢.分析(self.笔序列, self.笔_中枢序列, True, "", 0)
         if not self.笔序列:
             return
 
+        # 先把所有线段/扩展线段分析跑完（它们只依赖更低层序列，不读中枢序列），
+        # 再统一决定本轮是否需要跑 中枢.分析；避免边分析边被中枢结果干扰。
         for i in range(self.线段分析层次):
+            if not self.配置.分析线段:
+                break
             if i == 0:
-                self.配置.分析线段 and 线段.分析(self.笔序列, self.线段序列组[i], self.配置)
-                self.配置.分析线段中枢 and 中枢.分析(self.线段序列组[i], self.中枢序列组[i], True, "", 0)
-                continue
-            self.配置.分析线段 and 线段.分析(self.线段序列组[i - 1], self.线段序列组[i], self.配置)
-            self.配置.分析线段中枢 and 中枢.分析(self.线段序列组[i], self.中枢序列组[i], True, "", 0)
+                线段.分析(self.笔序列, self.线段序列组[i], self.配置)
+            else:
+                线段.分析(self.线段序列组[i - 1], self.线段序列组[i], self.配置)
 
         for i in range(self.扩展线段分析层次):
+            if not self.配置.分析扩展线段:
+                break
             if i == 0:
-                self.配置.分析扩展线段 and 线段.扩展分析(self.笔序列, self.扩展线段序列组[i], self.配置)
-                self.配置.分析线段中枢 and 中枢.分析(self.扩展线段序列组[i], self.扩展中枢序列组[i], True, "", 0)
-                continue
-            self.配置.分析扩展线段 and 线段.扩展分析(self.扩展线段序列组[i - 1], self.扩展线段序列组[i], self.配置)
-            self.配置.分析线段中枢 and 中枢.分析(self.扩展线段序列组[i], self.扩展中枢序列组[i], True, "", 0)
+                线段.扩展分析(self.笔序列, self.扩展线段序列组[i], self.配置)
+            else:
+                线段.扩展分析(self.扩展线段序列组[i - 1], self.扩展线段序列组[i], self.配置)
 
         for i in range(min(self.混合扩展线段分析层次, len(self.线段序列组))):
-            self.配置.分析扩展线段 and 线段.扩展分析(self.线段序列组[i], self.混合扩展线段序列组[i], self.配置)
-            self.配置.分析线段中枢 and 中枢.分析(self.混合扩展线段序列组[i], self.混合扩展中枢序列组[i], True, "", 0)
+            if not self.配置.分析扩展线段:
+                break
+            线段.扩展分析(self.线段序列组[i], self.混合扩展线段序列组[i], self.配置)
+
+        指纹 = self.__中枢分析指纹()
+        if 指纹 != self.__中枢固定点:
+            self.配置.分析笔中枢 and 中枢.分析(self.笔序列, self.笔_中枢序列, True, "", 0)
+            for i in range(self.线段分析层次):
+                if self.配置.分析线段中枢:
+                    中枢.分析(self.线段序列组[i], self.中枢序列组[i], True, "", 0)
+            for i in range(self.扩展线段分析层次):
+                if self.配置.分析线段中枢:
+                    中枢.分析(self.扩展线段序列组[i], self.扩展中枢序列组[i], True, "", 0)
+            for i in range(min(self.混合扩展线段分析层次, len(self.线段序列组))):
+                if self.配置.分析线段中枢:
+                    中枢.分析(self.混合扩展线段序列组[i], self.混合扩展中枢序列组[i], True, "", 0)
+            后指纹 = self.__中枢分析指纹()
+            self.__中枢固定点 = 后指纹 if 后指纹 == 指纹 else None
+
+    def __中枢分析指纹(self):
+        """所有待分析序列/中枢的尾部状态指纹（只读身份/长度，不读高低）。"""
+        def 序列指纹(序列, 中枢序列):
+            末 = 序列[-1] if 序列 else None
+            末基础 = 末.基础序列 if 末 is not None else None
+            中枢末 = 中枢序列[-1] if 中枢序列 else None
+            中枢末基础 = 中枢末.基础序列 if 中枢末 is not None else None
+            return (
+                len(序列), id(序列[0]) if 序列 else 0,
+                id(末) if 末 is not None else 0,
+                id(末.武) if 末 is not None else 0,
+                len(末基础) if 末基础 is not None else 0,
+                id(末基础[-1]) if 末基础 else 0,
+                len(中枢序列), id(中枢末) if 中枢末 is not None else 0,
+                len(中枢末基础) if 中枢末基础 is not None else 0,
+                id(中枢末基础[-1]) if 中枢末基础 else 0,
+                id(中枢末.第三买卖线) if 中枢末 is not None and 中枢末.第三买卖线 is not None else 0,
+                id(中枢末.本级_第三买卖线) if 中枢末 is not None and 中枢末.本级_第三买卖线 is not None else 0,
+            )
+        部分 = [bool(self.配置.分析笔中枢), bool(self.配置.分析线段中枢), 分型模式, 扩展线段模式]
+        部分.append(序列指纹(self.笔序列, self.笔_中枢序列))
+        for 序列组, 中枢组 in ((self.线段序列组, self.中枢序列组), (self.扩展线段序列组, self.扩展中枢序列组), (self.混合扩展线段序列组, self.混合扩展中枢序列组)):
+            for 序列, 中枢序列 in zip(序列组, 中枢组):
+                部分.append(序列指纹(序列, 中枢序列))
+        return tuple(部分)
 
     def 测试_保存数据(self, root: str = None, 毫秒时间戳: bool = False) -> str:
         """拆分各序列数据，单独存文件，文件名为对应变量名
