@@ -1,6 +1,6 @@
 # chanlun.py - 缠中说禅结构分析工具
 [![PyPI](https://img.shields.io/pypi/v/chanlun)](https://pypi.org/project/chanlun/)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-MITNC--1.0-orange.svg)](LICENSE.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 
 ## 📖 简介
@@ -75,4 +75,4 @@ http://127.0.0.1:8080/?debug=1&symbol=ethusd&generator=False&limit=1500&step=864
 
 ## 📄 开源协议
 
-本项目采用 [MIT 协议](LICENSE)
+本项目采用 [MITNC-1.0 协议](LICENSE.md)
